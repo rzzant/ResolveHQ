@@ -1,0 +1,59 @@
+# Render Blueprint for ResolveHQ (no secrets stored here; configure via Render Dashboard).
+services:
+  - type: web
+    name: resolvehq-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /ready
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FORMAT
+        value: json
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "30"
+      - key: REDIS_REQUIRED
+        value: "false"
+      - key: WORKLOAD_CACHE_TTL_SECONDS
+        value: "60"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_REGISTER_MAX
+        value: "10"
+      - key: RATE_LIMIT_LOGIN_MAX
+        value: "20"
+      - key: RATE_LIMIT_WINDOW_SECONDS
+        value: "60"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: resolvehq-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: resolvehq-redis
+          property: connectionString
+
+  - type: redis
+    name: resolvehq-redis
+    plan: free
+    ipAllowList: [] # internal network only
+
+databases:
+  - name: resolvehq-db
+    plan: free
+    postgresMajorVersion: "16"
