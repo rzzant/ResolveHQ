@@ -34,6 +34,8 @@ services:
         value: "60"
       - key: TRUST_PROXY_HEADERS
         value: "true"
+      - key: UVICORN_WORKERS
+        value: "1"
       - key: CORS_ORIGINS
         value: ""
       - key: JWT_SECRET_KEY
@@ -44,11 +46,11 @@ services:
           property: connectionString
       - key: REDIS_URL
         fromService:
-          type: redis
+          type: keyvalue
           name: resolvehq-redis
           property: connectionString
 
-  - type: redis
+  - type: keyvalue
     name: resolvehq-redis
     plan: free
     ipAllowList: [] # internal network only
