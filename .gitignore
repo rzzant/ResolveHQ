@@ -25,3 +25,7 @@ htmlcov/
 *.db
 *.sqlite3
 postgres_data/
+
+# Frontend build outputs
+frontend/node_modules/
+frontend/dist/
