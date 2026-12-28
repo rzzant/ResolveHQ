@@ -16,5 +16,7 @@ def test_seed_script_is_idempotent(db_session: Session) -> None:
     second_users = db_session.execute(select(func.count(User.id))).scalar_one()
     second_tickets = db_session.execute(select(func.count(Ticket.id))).scalar_one()
 
-    assert first_users == second_users == 5
-    assert first_tickets == second_tickets == 6
+    assert first_users == second_users
+    assert first_tickets == second_tickets
+    assert second_users >= 5
+    assert second_tickets >= 6

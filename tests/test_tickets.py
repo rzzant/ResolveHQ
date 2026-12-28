@@ -41,51 +41,52 @@ def _auth_header(user: User) -> dict[str, str]:
 
 @pytest.fixture
 def ticket_world(db_session: Session) -> dict[str, object]:
-    team_a = Team(name="Team Alpha", description="Primary support")
-    team_b = Team(name="Team Beta", description="Secondary support")
-    cat_billing = Category(name="Billing")
-    cat_tech = Category(name="Technical")
+    suffix = uuid.uuid4().hex[:8]
+    team_a = Team(name=f"Team Alpha {suffix}", description="Primary support")
+    team_b = Team(name=f"Team Beta {suffix}", description="Secondary support")
+    cat_billing = Category(name=f"Billing {suffix}")
+    cat_tech = Category(name=f"Technical {suffix}")
     db_session.add_all([team_a, team_b, cat_billing, cat_tech])
     db_session.flush()
 
     pw = hash_password("Password123")
     customer_1 = User(
-        email="cust1@example.com",
+        email=f"cust1-{suffix}@example.com",
         full_name="Customer One",
         password_hash=pw,
         role=UserRole.CUSTOMER,
         team_id=team_a.id,
     )
     customer_2 = User(
-        email="cust2@example.com",
+        email=f"cust2-{suffix}@example.com",
         full_name="Customer Two",
         password_hash=pw,
         role=UserRole.CUSTOMER,
         team_id=team_a.id,
     )
     agent_a1 = User(
-        email="agenta1@example.com",
+        email=f"agenta1-{suffix}@example.com",
         full_name="Agent Alpha One",
         password_hash=pw,
         role=UserRole.AGENT,
         team_id=team_a.id,
     )
     agent_b1 = User(
-        email="agentb1@example.com",
+        email=f"agentb1-{suffix}@example.com",
         full_name="Agent Beta One",
         password_hash=pw,
         role=UserRole.AGENT,
         team_id=team_b.id,
     )
     manager_a = User(
-        email="managera@example.com",
+        email=f"managera-{suffix}@example.com",
         full_name="Manager Alpha",
         password_hash=pw,
         role=UserRole.MANAGER,
         team_id=team_a.id,
     )
     manager_b = User(
-        email="managerb@example.com",
+        email=f"managerb-{suffix}@example.com",
         full_name="Manager Beta",
         password_hash=pw,
         role=UserRole.MANAGER,
@@ -265,14 +266,15 @@ def test_list_tickets_pagination_filters_search_sort_and_rbac(
     billing: Category = ticket_world["cat_billing"]
     tech: Category = ticket_world["cat_tech"]
 
+    tag = f"FilterTest-{uuid.uuid4().hex[:6]}"
     t1 = _create_ticket_api(
-        client, c1, title="Billing error one", category_id=billing.id, priority="high"
+        client, c1, title=f"{tag} Billing error one", category_id=billing.id, priority="high"
     )
     t2 = _create_ticket_api(
-        client, c1, title="Login crash", category_id=tech.id, priority="urgent"
+        client, c1, title=f"{tag} Login crash", category_id=tech.id, priority="urgent"
     )
     t3 = _create_ticket_api(
-        client, c2, title="Billing error two", category_id=billing.id, priority="low"
+        client, c2, title=f"{tag} Billing error two", category_id=billing.id, priority="low"
     )
 
     # Assign t2 to agent a1
@@ -282,9 +284,9 @@ def test_list_tickets_pagination_filters_search_sort_and_rbac(
         headers=_auth_header(ma),
     )
 
-    # Pagination
+    # Pagination (scoped via search tag so seeded intake tickets don't affect totals)
     page = client.get(
-        "/api/v1/tickets?limit=1&offset=0&sort_order=asc",
+        f"/api/v1/tickets?limit=1&offset=0&sort_order=asc&search={tag}",
         headers=_auth_header(ma),
     )
     assert page.status_code == 200

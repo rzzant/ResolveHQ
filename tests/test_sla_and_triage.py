@@ -1,17 +1,21 @@
+import uuid
 from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, hash_password
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.main import app
 from app.models.enums import TicketPriority, TicketStatus, UserRole
 from app.models.team import Team
 from app.models.ticket import Ticket
 from app.models.user import User
+from app.schemas.ticket import TicketAssign
+from app.services.ticket_service import TicketConflictError, assign_ticket
 from app.services.ticket_sla import SLA_HOURS_BY_PRIORITY
 
 
@@ -122,24 +126,31 @@ def test_overdue_filter_and_sort_by_due_at(
     db_session.add_all([overdue_open, overdue_resolved, on_time])
     db_session.commit()
 
-    # overdue=true returns ONLY non-terminal past-due ticket
-    resp_true = client.get("/api/v1/tickets?overdue=true", headers=_hdr(mgr))
+    created_ids = {overdue_open.id, overdue_resolved.id, on_time.id}
+
+    # overdue=true returns ONLY non-terminal past-due ticket among our fixtures
+    resp_true = client.get("/api/v1/tickets?overdue=true&limit=100", headers=_hdr(mgr))
     assert resp_true.status_code == 200
-    assert [i["id"] for i in resp_true.json()["items"]] == [overdue_open.id]
-    assert resp_true.json()["items"][0]["is_overdue"] is True
+    true_ids = [i["id"] for i in resp_true.json()["items"] if i["id"] in created_ids]
+    assert true_ids == [overdue_open.id]
+    matched_open = next(i for i in resp_true.json()["items"] if i["id"] == overdue_open.id)
+    assert matched_open["is_overdue"] is True
 
     # overdue=false excludes overdue_open and includes resolved + on_time
-    resp_false = client.get("/api/v1/tickets?overdue=false", headers=_hdr(mgr))
+    # (unassigned intake tickets from a seeded DB may also appear for managers)
+    resp_false = client.get("/api/v1/tickets?overdue=false&limit=100", headers=_hdr(mgr))
     assert resp_false.status_code == 200
-    assert {i["id"] for i in resp_false.json()["items"]} == {overdue_resolved.id, on_time.id}
+    false_ids = {i["id"] for i in resp_false.json()["items"] if i["id"] in created_ids}
+    assert false_ids == {overdue_resolved.id, on_time.id}
 
     # sort_by=due_at ascending puts earliest deadline first
     resp_sorted = client.get(
-        "/api/v1/tickets?sort_by=due_at&sort_order=asc",
+        "/api/v1/tickets?sort_by=due_at&sort_order=asc&limit=100",
         headers=_hdr(mgr),
     )
     assert resp_sorted.status_code == 200
-    assert [i["id"] for i in resp_sorted.json()["items"]] == [
+    sorted_ids = [i["id"] for i in resp_sorted.json()["items"] if i["id"] in created_ids]
+    assert sorted_ids == [
         overdue_resolved.id,
         overdue_open.id,
         on_time.id,
@@ -190,3 +201,140 @@ def test_manager_can_view_and_triage_unassigned_intake_tickets(
     # Once claimed by Team A, Manager B can no longer see or reassign it
     assert client.get(f"/api/v1/tickets/{tid}", headers=_hdr(mgr_b)).status_code == 404
     assert tid not in [i["id"] for i in client.get("/api/v1/tickets", headers=_hdr(mgr_b)).json()["items"]]
+
+
+def test_concurrent_managers_claiming_unassigned_ticket_two_sessions() -> None:
+    suffix = uuid.uuid4().hex[:8]
+    team_ids: list[int] = []
+    user_ids: list[int] = []
+    ticket_id: int | None = None
+
+    setup_session = SessionLocal()
+    try:
+        team_a = Team(name=f"RaceTeamA-{suffix}")
+        team_b = Team(name=f"RaceTeamB-{suffix}")
+        setup_session.add_all([team_a, team_b])
+        setup_session.flush()
+        team_ids.extend([team_a.id, team_b.id])
+
+        pw = hash_password("Password123")
+        customer = User(
+            email=f"race-cust-{suffix}@example.com",
+            full_name="Race Customer",
+            password_hash=pw,
+            role=UserRole.CUSTOMER,
+            team_id=None,
+        )
+        mgr_a = User(
+            email=f"race-ma-{suffix}@example.com",
+            full_name="Race Manager A",
+            password_hash=pw,
+            role=UserRole.MANAGER,
+            team_id=team_a.id,
+        )
+        mgr_b = User(
+            email=f"race-mb-{suffix}@example.com",
+            full_name="Race Manager B",
+            password_hash=pw,
+            role=UserRole.MANAGER,
+            team_id=team_b.id,
+        )
+        agent_a = User(
+            email=f"race-aa-{suffix}@example.com",
+            full_name="Race Agent A",
+            password_hash=pw,
+            role=UserRole.AGENT,
+            team_id=team_a.id,
+        )
+        agent_b = User(
+            email=f"race-ab-{suffix}@example.com",
+            full_name="Race Agent B",
+            password_hash=pw,
+            role=UserRole.AGENT,
+            team_id=team_b.id,
+        )
+        setup_session.add_all([customer, mgr_a, mgr_b, agent_a, agent_b])
+        setup_session.flush()
+        user_ids.extend([customer.id, mgr_a.id, mgr_b.id, agent_a.id, agent_b.id])
+
+        ticket = Ticket(
+            title="Unassigned race ticket",
+            description="Two managers try to claim concurrently without expected_version.",
+            created_by_id=customer.id,
+            team_id=None,
+            status=TicketStatus.OPEN,
+            priority=TicketPriority.HIGH,
+            version=1,
+        )
+        setup_session.add(ticket)
+        setup_session.commit()
+        ticket_id = ticket.id
+
+        # Simulate Manager B having already read the unassigned ticket at version 1
+        # in an independent session before Manager A commits their claim.
+        session_a = SessionLocal()
+        session_b = SessionLocal()
+        try:
+            ma_obj = session_a.get(User, mgr_a.id)
+            mb_obj = session_b.get(User, mgr_b.id)
+            assert ma_obj is not None and mb_obj is not None
+
+            # Both sessions observe the unassigned ticket at version 1.
+            t_a = session_a.get(Ticket, ticket_id)
+            t_b = session_b.get(Ticket, ticket_id)
+            assert t_a is not None and t_b is not None
+            assert t_a.team_id is None and t_b.team_id is None
+            assert t_a.version == 1 and t_b.version == 1
+
+            # Manager A claims it first without passing expected_version.
+            claimed = assign_ticket(session_a, ticket_id, ma_obj, TicketAssign(agent_id=agent_a.id))
+            assert claimed.team_id == team_a.id
+            assert claimed.assigned_to_id == agent_a.id
+            assert claimed.status == TicketStatus.ASSIGNED
+            assert claimed.version == 2
+
+            # Manager B already has the stale ticket cached in session_b's identity map
+            # (team_id=None, status=OPEN, version=1) and omits expected_version.
+            # SQL guards must reject the second claim with TicketConflictError (409).
+            with pytest.raises(TicketConflictError):
+                assign_ticket(session_b, ticket_id, mb_obj, TicketAssign(agent_id=agent_b.id))
+
+            verify_session = SessionLocal()
+            try:
+                final_ticket = verify_session.get(Ticket, ticket_id)
+                assert final_ticket is not None
+                assert final_ticket.team_id == team_a.id
+                assert final_ticket.assigned_to_id == agent_a.id
+                assert final_ticket.version == 2
+                history_count = verify_session.execute(
+                    text("SELECT COUNT(*) FROM ticket_history WHERE ticket_id = :id"),
+                    {"id": ticket_id},
+                ).scalar_one()
+                assert history_count == 2  # assigned + status_changed only from Manager A
+            finally:
+                verify_session.close()
+        finally:
+            session_a.close()
+            session_b.close()
+    finally:
+        if ticket_id is not None:
+            setup_session.execute(
+                text("DELETE FROM ticket_history WHERE ticket_id = :id"),
+                {"id": ticket_id},
+            )
+            setup_session.execute(
+                text("DELETE FROM tickets WHERE id = :id"),
+                {"id": ticket_id},
+            )
+        if user_ids:
+            setup_session.execute(
+                text("DELETE FROM users WHERE id = ANY(:ids)"),
+                {"ids": user_ids},
+            )
+        if team_ids:
+            setup_session.execute(
+                text("DELETE FROM teams WHERE id = ANY(:ids)"),
+                {"ids": team_ids},
+            )
+        setup_session.commit()
+        setup_session.close()

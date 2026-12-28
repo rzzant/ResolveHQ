@@ -271,10 +271,19 @@ def assign_ticket(
     old_agent_id = ticket.assigned_to_id
     old_status = ticket.status
     old_team_id = ticket.team_id
+    expected_version = (
+        payload.expected_version
+        if payload.expected_version is not None
+        else ticket.version
+    )
 
-    where_clauses = [Ticket.id == ticket_id, Ticket.deleted_at.is_(None)]
-    if payload.expected_version is not None:
-        where_clauses.append(Ticket.version == payload.expected_version)
+    where_clauses = [
+        Ticket.id == ticket_id,
+        Ticket.deleted_at.is_(None),
+        Ticket.version == expected_version,
+        or_(Ticket.team_id.is_(None), Ticket.team_id == manager.team_id),
+        Ticket.status.in_(ASSIGNABLE_STATUSES),
+    ]
 
     update_stmt = (
         update(Ticket)
