@@ -62,7 +62,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Ruff lint check
-        run: ruff check app tests
+        run: ruff check app tests scripts
 
       - name: Run Alembic migrations
         run: alembic upgrade head
@@ -72,3 +72,23 @@ jobs:
 
       - name: Run automated test suite
         run: pytest -v
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check and build UI
+        run: npm run build

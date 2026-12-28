@@ -8,6 +8,7 @@
 - **Day 5 / 21** — **COMPLETE** (Comments API, Team & Member Management, Category Management with `is_active`, SQL Workload Reports, 48 passing tests, docs)
 - **Day 6 / 21** — **COMPLETE** (Structured JSON logging, `X-Request-ID`, standardized error envelope, Redis workload caching + O(1) versioned invalidation, auth rate limiting, production secret validation, `/ready`, Ruff, GitHub Actions CI, 59 passing tests, docs)
 - **Day 7 / 21** — **COMPLETE (Artifacts & Local Prod Verified; Cloud Deploy Pending Approval/Credentials)** (Multi-stage Dockerfile `389MB → 334MB`, `docker-compose.prod.yml`, `render.yaml`, `deploy/nginx.conf`, `.github/workflows/deploy.yml`, `scripts/smoke_test.py`, docs)
+- **Completion Milestone** — **COMPLETE (Local)** (SLA deadlines & overdue filter, unassigned intake triage visibility, `changed_by` history field, idempotent demo seed, React + TypeScript + Tailwind UI, `ci.yml` frontend job, updated `README.md`, `INTERVIEW.md`, 63 passing tests)
 
 ## Done
 - [x] **Day 1:** Project layout, `.gitignore`, `.env.example`, `.env` (gitignored), `.dockerignore`, `requirements.txt`, `Dockerfile`, `docker-compose.yml`, `app/core/config.py`, `app/db/session.py`, `app/main.py`, `tests/test_health.py`, `README.md`, `docs/DAY1_INTERVIEW_NOTES.md`
@@ -52,10 +53,14 @@
 - [x] **Day 7:** Verified `resolvehq-api:prod` locally in `APP_ENV=production` (`--read-only`, `--tmpfs /tmp`, `no-new-privileges`, `appuser`, `pytest`/`ruff`/`httpx` absent); `scripts/smoke_test.py` passed `8/8` checks and graceful `SIGTERM` stop exited `0`
 - [x] **Day 7:** Verified `ruff check app tests scripts` (`All checks passed!`), `pytest -v` (`59 passed, 1 warning in 6.86s`), `alembic current` (`512ba0d11578`), `alembic check` clean, and `resolvehq_postgres_data` intact
 - [x] **Day 7:** Created `docs/DAY7_DEPLOYMENT_GUIDE.md` and `docs/DAY7_INTERVIEW_NOTES.md` (30 Q&As); updated `README.md`, `.env.example`, `.gitignore`, `.dockerignore`, and `PROGRESS.md`
+- [x] **Completion Milestone:** Fixed `Dockerfile` stage order so `production` is default final stage (and `dev` copies both requirements files); updated `render.yaml` (`type: keyvalue`, `UVICORN_WORKERS=1`)
+- [x] **Completion Milestone:** Added SLA deadlines (`app/services/ticket_sla.py`, additive migration `484f15c09087`), `is_overdue`, `?overdue=true|false`, `sort_by=due_at`, priority→SLA recalculation + `sla_updated` history row, `changed_by` on `TicketHistoryResponse`, and manager triage visibility for `team_id IS NULL` intake tickets
+- [x] **Completion Milestone:** Added idempotent demo seed (`scripts/seed.py` + `tests/test_seed.py`), React + TypeScript + Tailwind UI (`frontend/`), `frontend-build` job in `.github/workflows/ci.yml`, updated `README.md`, and wrote `INTERVIEW.md` (request flow, permissions, transactions, locking, 20 questions)
+- [x] **Completion Milestone:** Verified `ruff check app tests scripts` (`All checks passed!`), `pytest -v` (`63 passed, 1 warning in 16.30s`), `alembic current` (`484f15c09087`), `alembic check` clean, `scripts/smoke_test.py` (8/8 passed), `docker build -t resolvehq-default .` (`appuser`), and `npm --prefix frontend run build` (passed in 901ms)
 
 ## Next
-- [ ] Optional: push to GitHub and deploy Render Blueprint (awaiting user approval & credentials/billing confirmation)
-- [ ] Day 8 (awaiting approval): Small React + TypeScript + Tailwind UI or next roadmap milestone
+- [ ] User review & approval to push local commits to `origin/main`
+- [ ] Manual Render Dashboard Blueprint deploy + `alembic upgrade head` against Render Postgres + live cloud smoke test (user-approved)
 
 ## Key Decisions
 - **Synchronous SQLAlchemy 2.x + `psycopg` v3:** Simpler session handling, Alembic migrations, and debugging — strong clarity for backend interviews.
@@ -92,6 +97,6 @@
 - **Cloud `DATABASE_URL` normalization:** `postgres://` and `postgresql://` URLs auto-normalize to `postgresql+psycopg://` inside `Settings`.
 
 ## Open Notes
-- `resolvehq-api-1` does not yet have a Docker-level `healthcheck` (optional follow-up).
-- Host Python lacks `fastapi` and has `sqlalchemy 2.1.6` vs. `<2.1.0` in `requirements.txt`; create a `.venv` when running Pytest outside Docker.
+- Host Python lacks `fastapi` and has `sqlalchemy 2.1.6` vs. `<2.1.0` in `requirements.txt`; run tests inside Docker or a local `.venv`.
 - `pytest` emitted 1 upstream warning (`StarletteDeprecationWarning` regarding `httpx` with `starlette.testclient`). Non-blocking.
+- UI E2E browser testing (Playwright/Cypress) and live Render cloud deployment remain unverified locally.
