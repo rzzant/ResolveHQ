@@ -1,9 +1,10 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.enums import TicketPriority, TicketStatus
 from app.schemas.user import UserPublicResponse
+from app.services.ticket_sla import is_ticket_overdue
 
 
 class TeamSummary(BaseModel):
@@ -103,6 +104,11 @@ class TicketHistoryResponse(BaseModel):
     new_value: str | None
     created_at: datetime
 
+    @computed_field
+    @property
+    def changed_by(self) -> int:
+        return self.actor_id
+
 
 class TicketResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -113,12 +119,18 @@ class TicketResponse(BaseModel):
     status: TicketStatus
     priority: TicketPriority
     version: int
+    due_at: datetime | None
     created_by: UserPublicResponse
     assigned_to: UserPublicResponse | None
     team: TeamSummary | None
     category: CategorySummary | None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def is_overdue(self) -> bool:
+        return is_ticket_overdue(self.due_at, self.status)
 
 
 class TicketListResponse(BaseModel):

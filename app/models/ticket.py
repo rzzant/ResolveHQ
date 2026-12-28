@@ -92,6 +92,12 @@ class Ticket(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
+    # SLA resolution deadline derived from priority and creation timestamp.
+    due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
     # Soft-delete timestamp preserves comments and audit history instead of cascading deletes.
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

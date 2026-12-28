@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import Select, asc, desc, false, func, select, update
+from sqlalchemy import Select, asc, desc, false, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.cache import invalidate_team_workload
@@ -11,6 +11,7 @@ from app.models.ticket import Ticket
 from app.models.ticket_history import TicketHistory
 from app.models.user import User
 from app.schemas.ticket import TicketAssign, TicketCreate, TicketUpdate
+from app.services.ticket_sla import TERMINAL_SLA_STATUSES, calculate_due_at
 from app.services.ticket_workflow import (
     ASSIGNABLE_STATUSES,
     validate_status_transition,
@@ -59,7 +60,11 @@ def _apply_visibility_scope(stmt: Select, current_user: User) -> Select:
     if current_user.role == UserRole.MANAGER:
         if current_user.team_id is None:
             return stmt.where(false())
-        return stmt.where(Ticket.team_id == current_user.team_id)
+        # Managers see their own team's tickets plus unassigned intake tickets
+        # (team_id IS NULL) so they can triage incoming requests into their team.
+        return stmt.where(
+            or_(Ticket.team_id == current_user.team_id, Ticket.team_id.is_(None))
+        )
     return stmt.where(false())
 
 
@@ -104,6 +109,7 @@ def create_ticket(
         category_id=payload.category_id,
         status=TicketStatus.OPEN,
         version=1,
+        due_at=calculate_due_at(payload.priority),
         created_by_id=current_user.id,
         assigned_to_id=None,
         team_id=current_user.team_id,
@@ -157,7 +163,9 @@ def list_tickets(
     priority: TicketPriority | None = None,
     category_id: int | None = None,
     assigned_to_id: int | None = None,
+    overdue: bool | None = None,
     search: str | None = None,
+    sort_by: Literal["created_at", "due_at"] = "created_at",
     sort_order: Literal["asc", "desc"] = "desc",
 ) -> tuple[list[Ticket], int]:
     if assigned_to_id is not None:
@@ -184,6 +192,20 @@ def list_tickets(
         base_stmt = base_stmt.where(Ticket.category_id == category_id)
     if assigned_to_id is not None:
         base_stmt = base_stmt.where(Ticket.assigned_to_id == assigned_to_id)
+    if overdue is True:
+        base_stmt = base_stmt.where(
+            Ticket.due_at.is_not(None),
+            Ticket.due_at < func.now(),
+            Ticket.status.notin_(TERMINAL_SLA_STATUSES),
+        )
+    elif overdue is False:
+        base_stmt = base_stmt.where(
+            or_(
+                Ticket.due_at.is_(None),
+                Ticket.due_at >= func.now(),
+                Ticket.status.in_(TERMINAL_SLA_STATUSES),
+            )
+        )
     if search is not None and search.strip():
         pattern = f"%{_escape_like(search.strip())}%"
         base_stmt = base_stmt.where(Ticket.title.ilike(pattern, escape="\\"))
@@ -191,8 +213,11 @@ def list_tickets(
     count_stmt = select(func.count()).select_from(base_stmt.subquery())
     total = int(db.execute(count_stmt).scalar_one())
 
+    sort_col = Ticket.due_at if sort_by == "due_at" else Ticket.created_at
     order_expr = (
-        asc(Ticket.created_at) if sort_order == "asc" else desc(Ticket.created_at)
+        asc(sort_col).nulls_last()
+        if sort_order == "asc"
+        else desc(sort_col).nulls_last()
     )
     tie_breaker = asc(Ticket.id) if sort_order == "asc" else desc(Ticket.id)
 
@@ -364,6 +389,9 @@ def update_ticket(
         and payload.priority != ticket.priority
     ):
         changes["priority"] = payload.priority
+        new_due_at = calculate_due_at(payload.priority, ticket.created_at)
+        old_due_at = ticket.due_at
+        changes["due_at"] = new_due_at
         history_entries.append(
             TicketHistory(
                 ticket_id=ticket.id,
@@ -372,6 +400,16 @@ def update_ticket(
                 field_name="priority",
                 old_value=ticket.priority.value,
                 new_value=payload.priority.value,
+            )
+        )
+        history_entries.append(
+            TicketHistory(
+                ticket_id=ticket.id,
+                actor_id=current_user.id,
+                action="sla_updated",
+                field_name="due_at",
+                old_value=old_due_at.isoformat() if old_due_at is not None else None,
+                new_value=new_due_at.isoformat(),
             )
         )
 

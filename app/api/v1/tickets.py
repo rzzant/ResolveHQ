@@ -84,7 +84,9 @@ def list_tickets_endpoint(
     priority: TicketPriority | None = Query(default=None),
     category_id: int | None = Query(default=None, gt=0),
     assigned_to_id: int | None = Query(default=None, gt=0),
+    overdue: bool | None = Query(default=None),
     search: str | None = Query(default=None, max_length=200),
+    sort_by: Literal["created_at", "due_at"] = Query(default="created_at"),
     sort_order: Literal["asc", "desc"] = Query(default="desc"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -99,7 +101,9 @@ def list_tickets_endpoint(
             priority=priority,
             category_id=category_id,
             assigned_to_id=assigned_to_id,
+            overdue=overdue,
             search=search,
+            sort_by=sort_by,
             sort_order=sort_order,
         )
     except TicketPermissionError as exc:
